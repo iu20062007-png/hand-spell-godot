@@ -112,9 +112,9 @@ jobs:
       - name: Export Android APK
         run: |
           mkdir -p build
-          export ANDROID_KEYSTORE_RELEASE_PATH="$GITHUB_WORKSPACE/ci/release.keystore"
-          export ANDROID_KEYSTORE_RELEASE_USER=release
-          export ANDROID_KEYSTORE_RELEASE_PASSWORD=handspell
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$GITHUB_WORKSPACE/ci/release.keystore"
+          export GODOT_ANDROID_KEYSTORE_RELEASE_USER=release
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=handspell
           "$GODOT_DIR/Godot_v${GODOT_VERSION}-stable_linux.x86_64" --headless --path project --export-release "Android" "$GITHUB_WORKSPACE/build/hand-spell-godot.apk"
           ls -la build/
 
