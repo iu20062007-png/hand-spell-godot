@@ -85,7 +85,7 @@ jobs:
           unzip -q templates.tpz -d tpz
           cp -r tpz/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
 
-                - name: Install Android build template into the project
+      - name: Install Android build template into the project
         run: |
           mkdir -p project/android/build
           unzip -q -o "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip" -d project/android/build
