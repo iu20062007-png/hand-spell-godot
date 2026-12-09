@@ -1,0 +1,123 @@
+name: Build game APK (Godot)
+
+# Builds the Godot rebuild of «السحر الصغير» end-to-end on GitHub's
+# runners (the sandbox cannot run Gradle/Android exports — proxy TLS).
+#
+# Transport: this repo contains ONLY this workflow file. At build time
+# the workflow downloads two zips from Google Drive (both shared
+# anyone-with-link, reader):
+#   1. hand-spell-godot-source.zip — the full text source snapshot
+#      (code, scenes, plugin sources, .import metadata).
+#   2. hand-spell-godot-assets.zip — the binary payloads (models,
+#      textures, audio, hand_landmarker.task), overlaid onto project/.
+# Pipeline: source + assets -> Android SDK -> Godot 4.4.1 + export
+# templates -> build the HandTracking plugin AAR -> headless import ->
+# Android export -> publish the APK to the fixed release tag
+# `godot-latest`.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: "4.4.1"
+  GODOT_DIR: ${{ github.workspace }}/.godot-bin
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The repo itself holds only this workflow; the full source
+      # snapshot rides on Google Drive and is unpacked into the
+      # workspace root so project/, plugin/ etc. land in place.
+      - name: Fetch source snapshot (Google Drive)
+        run: |
+          curl -fL -o /tmp/hand-spell-godot-source.zip "https://drive.usercontent.google.com/download?id=13unrYR31RaRpI0KHzyEfase--6UMxF3A&export=download&confirm=t"
+          ls -la /tmp/hand-spell-godot-source.zip
+          unzip -q -o /tmp/hand-spell-godot-source.zip -d .
+          test -f project/project.godot
+          test -f project/scenes/Main.tscn
+          test -f project/scripts/Main.gd
+          test -f plugin/android/handtracking/src/main/java/com/iu20062007/handspell/godot/HandTrackingPlugin.kt
+          test -f project/addons/hand_tracking/plugin.gdap
+
+      # The binary payloads (models, textures, audio — ~520 MB) live
+      # in a zip on Google Drive and are overlaid onto project/ here.
+      - name: Fetch binary assets (Google Drive)
+        run: |
+          curl -fL -o /tmp/game-assets.zip "https://drive.usercontent.google.com/download?id=1j2j9hOcBJqi_BPnxctNkqC5aL03dU6od&export=download&confirm=t"
+          ls -la /tmp/game-assets.zip
+          unzip -q -o /tmp/game-assets.zip -d .
+          test -f "project/assets/models/lightning/lightning-sketchfab.glb"
+          test -f "project/assets/models/castle-tower/towers .fbx"
+          test -f "plugin/android/handtracking/src/main/assets/hand_landmarker.task"
+          du -sh project/assets
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+
+      - name: Download Godot + export templates
+        run: |
+          mkdir -p "$GODOT_DIR"
+          cd "$GODOT_DIR"
+          curl -fL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          curl -fL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz"
+          unzip -q godot.zip
+          chmod +x "Godot_v${GODOT_VERSION}-stable_linux.x86_64"
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          unzip -q templates.tpz -d tpz
+          cp -r tpz/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+
+      - name: Install Android build template into the project
+        run: |
+          mkdir -p project/android/build
+          unzip -q -o "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/android_source.zip" -d project/android/build
+
+      - name: Set up Gradle 8.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.2"
+
+      - name: Build HandTracking plugin AAR
+        working-directory: plugin/android
+        run: |
+          gradle :handtracking:assembleRelease --stacktrace
+          cp handtracking/build/outputs/aar/handtracking-release.aar "$GITHUB_WORKSPACE/project/addons/hand_tracking/bin/hand_tracking.aar"
+          ls -la "$GITHUB_WORKSPACE/project/addons/hand_tracking/bin/"
+
+      - name: Import project (headless)
+        run: |
+          "$GODOT_DIR/Godot_v${GODOT_VERSION}-stable_linux.x86_64" --headless --import --path project
+
+      - name: Export Android APK
+        run: |
+          mkdir -p build
+          "$GODOT_DIR/Godot_v${GODOT_VERSION}-stable_linux.x86_64" --headless --path project --export-release "Android" "$GITHUB_WORKSPACE/build/hand-spell-godot.apk"
+          ls -la build/
+
+      - name: Publish APK to release `godot-latest`
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: godot-latest
+          name: godot-latest
+          files: build/hand-spell-godot.apk
+          fail_on_unmatched_files: true
